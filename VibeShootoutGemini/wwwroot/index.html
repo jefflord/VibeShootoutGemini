@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Git Diff Reviewer</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+      header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #4443; position: sticky; top:0; backdrop-filter: blur(6px); }
+      main { padding: 16px; }
+      .btn { padding: 8px 12px; border-radius: 8px; border: 1px solid #8885; background: #fff1; cursor: pointer; }
+      .card { border: 1px solid #8883; border-radius: 12px; padding: 12px; margin-bottom: 12px; background: #0001; }
+      .muted { color: #888; font-size: 12px; }
+      textarea, input { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #8885; background: #0001; color: inherit; }
+      dialog { width: min(720px, 96vw); border-radius: 12px; border: 1px solid #8885; }
+      form grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+      pre { white-space: pre-wrap; }
+      #toast { position: fixed; right: 16px; bottom: 16px; background: #222c; border: 1px solid #8885; padding: 8px 12px; border-radius: 8px; display:none; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h3>Git Diff Reviewer</h3>
+      <div>
+        <button id="editConfig" class="btn">Edit Config</button>
+      </div>
+    </header>
+    <main>
+      <div id="reviews"></div>
+    </main>
+
+    <dialog id="configDialog">
+      <form id="configForm">
+        <h3>Settings</h3>
+        <grid>
+          <label>Ollama URL<input id="OllamaUrl" name="OllamaUrl"/></label>
+          <label>LLM Model<input id="LLMModel" name="LLMModel"/></label>
+          <label>Repo Path<input id="RepoPath" name="RepoPath"/></label>
+          <label>Code Review Prompt<textarea id="CodeReviewPrompt" name="CodeReviewPrompt" rows="5"></textarea></label>
+        </grid>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+          <button id="cancelBtn" class="btn" type="button">Cancel</button>
+          <button id="saveBtn" class="btn" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast"></div>
+
+    <script>
+      const reviewsEl = document.getElementById('reviews');
+      const dlg = document.getElementById('configDialog');
+      const editBtn = document.getElementById('editConfig');
+      const form = document.getElementById('configForm');
+      const cancelBtn = document.getElementById('cancelBtn');
+      const toast = document.getElementById('toast');
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.style.display = 'block';
+        setTimeout(() => { toast.style.display = 'none'; }, 2000);
+      }
+
+      async function loadConfig() {
+        const r = await fetch('/api/config/load');
+        const cfg = await r.json();
+        for (const k of ['OllamaUrl','LLMModel','RepoPath','CodeReviewPrompt']) {
+          const el = document.getElementById(k);
+          if (el) el.value = cfg[k] ?? '';
+        }
+      }
+
+      async function saveConfig() {
+        const body = {
+          OllamaUrl: document.getElementById('OllamaUrl').value,
+          LLMModel: document.getElementById('LLMModel').value,
+          RepoPath: document.getElementById('RepoPath').value,
+          CodeReviewPrompt: document.getElementById('CodeReviewPrompt').value,
+        };
+        const r = await fetch('/api/config/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!r.ok) throw new Error(await r.text());
+      }
+
+      function addReview(text) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const pre = document.createElement('pre');
+        pre.textContent = text;
+        card.appendChild(pre);
+        const t = document.createElement('div');
+        t.className = 'muted';
+        t.textContent = new Date().toLocaleString();
+        card.appendChild(t);
+        reviewsEl.prepend(card);
+      }
+
+      function startSse() {
+        const es = new EventSource('/api/stream');
+        es.addEventListener('review', ev => {
+          const msg = JSON.parse(ev.data);
+          addReview(msg.text || '');
+        });
+        es.onerror = () => console.log('SSE error');
+      }
+
+      editBtn.addEventListener('click', async () => { await loadConfig(); dlg.showModal(); });
+      cancelBtn.addEventListener('click', () => dlg.close());
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await saveConfig();
+          showToast('Saved');
+          dlg.close();
+          await loadConfig();
+        } catch (err) {
+          showToast('Save failed');
+          console.error(err);
+        }
+      });
+
+      // init
+      startSse();
+    </script>
+  </body>
+</html>
