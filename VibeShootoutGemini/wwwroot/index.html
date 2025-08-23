@@ -11,13 +11,21 @@
       main { padding: 16px; }
       .btn { padding: 8px 12px; border-radius: 8px; border: 1px solid #8885; background: #fff1; cursor: pointer; }
       .card { border: 1px solid #8883; border-radius: 12px; padding: 12px; margin-bottom: 12px; background: #0001; }
+      .card.status { opacity: .85; font-size: 14px; }
       .muted { color: #888; font-size: 12px; }
-      textarea, input { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #8885; background: #0001; color: inherit; }
+      textarea, input, select { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #8885; background: #0001; color: inherit; }
       dialog { width: min(720px, 96vw); border-radius: 12px; border: 1px solid #8885; }
       form grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
       pre { white-space: pre-wrap; }
       #toast { position: fixed; right: 16px; bottom: 16px; background: #222c; border: 1px solid #8885; padding: 8px 12px; border-radius: 8px; display:none; }
+      .md h1,.md h2,.md h3 { margin: .5rem 0; }
+      .md code { background: #0003; padding: 2px 4px; border-radius: 4px; }
+      .md pre { background: #0003; padding: 8px; border-radius: 8px; overflow:auto; }
+      .md ul { padding-left: 1.25rem; }
+      .md blockquote { border-left: 3px solid #8885; margin: .5rem 0; padding: .25rem .75rem; opacity:.9; }
+      .badge { display:inline-block; border:1px solid #8885; border-radius:999px; padding:2px 8px; font-size:12px; margin-left:6px; }
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   </head>
   <body>
     <header>
@@ -34,7 +42,14 @@
       <form id="configForm">
         <h3>Settings</h3>
         <grid>
+          <label>Provider
+            <select id="Provider" name="Provider">
+              <option value="ollama">Ollama</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </label>
           <label>Ollama URL<input id="OllamaUrl" name="OllamaUrl"/></label>
+          <label>OpenAI URL<input id="OpenAIUrl" name="OpenAIUrl"/></label>
           <label>LLM Model<input id="LLMModel" name="LLMModel"/></label>
           <label>Repo Path<input id="RepoPath" name="RepoPath"/></label>
           <label>Code Review Prompt<textarea id="CodeReviewPrompt" name="CodeReviewPrompt" rows="5"></textarea></label>
@@ -65,15 +80,22 @@
       async function loadConfig() {
         const r = await fetch('/api/config/load');
         const cfg = await r.json();
-        for (const k of ['OllamaUrl','LLMModel','RepoPath','CodeReviewPrompt']) {
+        for (const k of ['Provider','OllamaUrl','OpenAIUrl','LLMModel','RepoPath','CodeReviewPrompt']) {
           const el = document.getElementById(k);
-          if (el) el.value = cfg[k] ?? '';
+          if (!el) continue;
+          if (el.tagName === 'SELECT') {
+            el.value = (cfg[k] ?? '').toLowerCase();
+          } else {
+            el.value = cfg[k] ?? '';
+          }
         }
       }
 
       async function saveConfig() {
         const body = {
+          Provider: document.getElementById('Provider').value,
           OllamaUrl: document.getElementById('OllamaUrl').value,
+          OpenAIUrl: document.getElementById('OpenAIUrl').value,
           LLMModel: document.getElementById('LLMModel').value,
           RepoPath: document.getElementById('RepoPath').value,
           CodeReviewPrompt: document.getElementById('CodeReviewPrompt').value,
@@ -82,12 +104,30 @@
         if (!r.ok) throw new Error(await r.text());
       }
 
-      function addReview(text) {
+      function addStatus(msg) {
         const card = document.createElement('div');
-        card.className = 'card';
-        const pre = document.createElement('pre');
-        pre.textContent = text;
-        card.appendChild(pre);
+        card.className = 'card status';
+        const provider = msg.provider || msg.Provider || '';
+        card.innerHTML = `<div>${escapeHtml(msg.text || msg)} <span class="badge">${escapeHtml(provider)} ${escapeHtml(msg.model ?? '')}</span></div>`;
+        const t = document.createElement('div');
+        t.className = 'muted';
+        t.textContent = new Date().toLocaleString();
+        card.appendChild(t);
+        reviewsEl.prepend(card);
+      }
+
+      function addReviewMarkdown(text, meta = {}) {
+        const card = document.createElement('div');
+        card.className = 'card md';
+        const header = document.createElement('div');
+        const provider = meta.provider || '';
+        header.innerHTML = `<span class="badge">${escapeHtml(provider)} ${escapeHtml(meta.model ?? '')}</span>`;
+        card.appendChild(header);
+        const html = marked.parse(text ?? '', { mangle: true, headerIds: false });
+        const content = document.createElement('div');
+        content.className = 'md';
+        content.innerHTML = html;
+        card.appendChild(content);
         const t = document.createElement('div');
         t.className = 'muted';
         t.textContent = new Date().toLocaleString();
@@ -97,11 +137,19 @@
 
       function startSse() {
         const es = new EventSource('/api/stream');
+        es.addEventListener('status', ev => {
+          const msg = JSON.parse(ev.data);
+          addStatus(msg);
+        });
         es.addEventListener('review', ev => {
           const msg = JSON.parse(ev.data);
-          addReview(msg.text || '');
+          addReviewMarkdown(msg.text || '', { provider: msg.provider, model: msg.model });
         });
         es.onerror = () => console.log('SSE error');
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"]+/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
       }
 
       editBtn.addEventListener('click', async () => { await loadConfig(); dlg.showModal(); });

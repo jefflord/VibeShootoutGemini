@@ -14,6 +14,14 @@ namespace VibeShootoutGemini
 {
     internal class Program
     {
+
+
+        static string GetTomorrow()
+        {
+            var tomorrow = DateTime.UtcNow.AddDays(1);
+            return tomorrow.ToString("yyyy-MM-dd");
+        }
+
         [STAThread]
         [SupportedOSPlatform("windows")]
         static void Main(string[] args)
@@ -22,6 +30,24 @@ namespace VibeShootoutGemini
             var sseHub = new SseHub();
             using var http = new HttpClient();
             var ollama = new OllamaClient(http);
+            var openai = new OpenAIClient(http);
+
+            var startTime = DateTime.UtcNow;
+            Console.WriteLine($"VibeShootoutGemini started at {startTime:O}");
+
+
+            //var x = new List<string>();
+            //x.Add("1");
+            //x.Add("2");
+            //x.Add("3");
+
+            //Console.WriteLine(string.Join(", ", x) + GetTomorrow());
+
+
+
+
+
+
 
             // shared watcher state
             var watcherLock = new object();
@@ -44,15 +70,28 @@ namespace VibeShootoutGemini
                             {
                                 try
                                 {
-                                    // capture current path at trigger time
                                     var diff = GitHelper.GetWorkingDiff(path);
                                     if (string.IsNullOrWhiteSpace(diff)) return;
-                                    var review = await ollama.GenerateAsync(config.OllamaUrl, config.LLMModel, config.CodeReviewPrompt, diff, CancellationToken.None);
-                                    await sseHub.BroadcastAsync("review", new { text = review });
+
+                                    var provider = (config.Provider ?? "ollama").ToLowerInvariant();
+                                    var which = provider == "openai" ? "OpenAI" : "Ollama";
+                                    await sseHub.BroadcastAsync("status", new { kind = "started", text = $"Sending diff to {which} ({config.LLMModel})...", provider = which, model = config.LLMModel, repo = path, timestamp = DateTimeOffset.UtcNow });
+
+                                    string review;
+                                    if (provider == "openai")
+                                    {
+                                        review = await openai.GenerateAsync(config.OpenAIUrl, config.LLMModel, config.CodeReviewPrompt, diff, CancellationToken.None);
+                                    }
+                                    else
+                                    {
+                                        review = await ollama.GenerateAsync(config.OllamaUrl, config.LLMModel, config.CodeReviewPrompt, diff, CancellationToken.None);
+                                    }
+
+                                    await sseHub.BroadcastAsync("review", new { text = review, provider = which, model = config.LLMModel, repo = path, timestamp = DateTimeOffset.UtcNow });
                                 }
                                 catch (Exception ex)
                                 {
-                                    await sseHub.BroadcastAsync("review", new { text = $"Error: {ex.Message}" });
+                                    await sseHub.BroadcastAsync("status", new { kind = "error", text = ex.Message, timestamp = DateTimeOffset.UtcNow });
                                 }
                             });
                         });

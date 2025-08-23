@@ -4,7 +4,9 @@ namespace VibeShootoutGemini;
 
 public class AppConfig
 {
+    public string Provider { get; set; } = "ollama"; // "ollama" or "openai"
     public string OllamaUrl { get; set; } = "http://10.0.0.90:11434";
+    public string OpenAIUrl { get; set; } = "http://10.0.0.90:1234";
     public string CodeReviewPrompt { get; set; } = "Below is a git diff, please create a code review using this information";
     public string? RepoPath { get; set; }
     public string LLMModel { get; set; } = "gpt-oss:20b";
